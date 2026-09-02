@@ -96,6 +96,7 @@ class ProxyGenerator:
 
             source_duration = ffmpeg_tools.probe_duration_seconds(master_path)
             source_width, source_height = ffmpeg_tools.probe_resolution(master_path)
+            source_frame_rate = ffmpeg_tools.probe_frame_rate(master_path)
             target_width = _even(source_width // 2)
             target_height = _even(source_height // 2)
 
@@ -112,7 +113,7 @@ class ProxyGenerator:
 
             ffmpeg_tools.encode_proxy(
                 master_path, proxy_path, target_width, target_height,
-                source_duration, hwaccel, on_progress=report,
+                source_duration, hwaccel, source_frame_rate, on_progress=report,
             )
 
             self._progress("Validating proxy...")

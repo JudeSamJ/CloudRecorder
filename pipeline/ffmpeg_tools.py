@@ -82,6 +82,32 @@ def probe_resolution(path: Path) -> tuple[int, int]:
     return width, height
 
 
+def probe_frame_rate(path: Path) -> str:
+    """Returns the source's frame rate as an ffmpeg-friendly rational string
+    (e.g. "30000/1001"), read from r_frame_rate. Resolve's proxy-linking check
+    rejects a proxy whose frame rate doesn't exactly match the original's —
+    without forcing this same value on the proxy encode, ffmpeg's own decode
+    timing (which can drift slightly from the nominal rate, especially after a
+    concat-demuxer join of multiple recording sessions) produces a proxy whose
+    average frame rate is close to but not bit-for-bit equal to the master's,
+    which is enough for Resolve to refuse to link it."""
+    result = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=r_frame_rate",
+            "-of", "json", str(path),
+        ],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        raise FFmpegError(f"ffprobe could not read frame rate of {path.name}: {result.stderr.strip()}")
+    try:
+        data = json.loads(result.stdout)
+        return data["streams"][0]["r_frame_rate"]
+    except (KeyError, IndexError, json.JSONDecodeError) as exc:
+        raise FFmpegError(f"ffprobe returned unexpected output for {path.name}: {exc}") from exc
+
+
 def _rotation_degrees(stream: dict) -> int:
     for side_data in stream.get("side_data_list", []):
         if "rotation" in side_data:
@@ -162,13 +188,20 @@ def encode_proxy(
     height: int,
     total_duration_seconds: float,
     hwaccel: str | None,
+    frame_rate: str,
     on_progress: Callable[[float, float | None], None] | None = None,
 ) -> None:
     """Encodes a DNxHR LB proxy (half-res target passed in by the caller) with
     PCM audio in a .mov container, reporting (percent, eta_seconds) via
     on_progress as ffmpeg emits progress. Tries [hwaccel]-accelerated decode
     first if given; on failure, retries once with plain software decode rather
-    than failing the whole job over an unavailable/misbehaving GPU path."""
+    than failing the whole job over an unavailable/misbehaving GPU path.
+
+    frame_rate is forced via -r/-vsync cfr and the start timecode is pinned to
+    zero, both to exactly match the master: Resolve's Link/Relink Proxy Media
+    check rejects a proxy whose frame rate or start timecode doesn't line up
+    with the original, and leaving these to ffmpeg's default decode-timing
+    behavior produces a proxy that's close but not exactly matching."""
 
     def run(use_hwaccel: str | None) -> subprocess.CompletedProcess:
         args = ["ffmpeg", "-y"]
@@ -177,6 +210,8 @@ def encode_proxy(
         args += [
             "-i", str(input_path),
             "-vf", f"scale={width}:{height}",
+            "-r", frame_rate, "-fps_mode", "cfr",
+            "-timecode", "00:00:00:00",
             "-c:v", "dnxhd", "-profile:v", "dnxhr_lb", "-pix_fmt", "yuv422p",
             "-c:a", "pcm_s16le",
             "-progress", "pipe:1", "-nostats",
