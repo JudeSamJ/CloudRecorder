@@ -10,6 +10,7 @@ import argparse
 import sys
 import time
 
+from pipeline import motion_graphics
 from pipeline import resolve_bridge
 from pipeline import state_store as store
 from pipeline.drive_client import DriveClient
@@ -132,6 +133,18 @@ def cmd_resolve_probe(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_add_lower_third(args: argparse.Namespace) -> int:
+    result = motion_graphics.add_lower_third(
+        text=args.text,
+        subtext=args.subtext,
+        start_size=args.start_size,
+        end_size=args.end_size,
+        pop_in_frames=args.pop_in_frames,
+    )
+    print(result.detail)
+    return 0 if result.ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="drive_manager.py",
@@ -183,6 +196,17 @@ def build_parser() -> argparse.ArgumentParser:
         "resolve-probe", help="Diagnose what your installed DaVinci Resolve's scripting API actually supports"
     )
     resolve_probe_parser.set_defaults(func=cmd_resolve_probe)
+
+    lower_third_parser = subparsers.add_parser(
+        "add-lower-third",
+        help="Add an animated Text+ lower-third title to the current Resolve timeline (scale pop-in)",
+    )
+    lower_third_parser.add_argument("text", help="Main text line, e.g. a name")
+    lower_third_parser.add_argument("--subtext", default=None, help="Optional second line, e.g. a title/role")
+    lower_third_parser.add_argument("--start-size", type=float, default=0.02, help="Text size at the start of the pop-in (default: 0.02)")
+    lower_third_parser.add_argument("--end-size", type=float, default=0.06, help="Text size at the end of the pop-in (default: 0.06)")
+    lower_third_parser.add_argument("--pop-in-frames", type=int, default=12, help="Duration of the pop-in animation in frames (default: 12)")
+    lower_third_parser.set_defaults(func=cmd_add_lower_third)
 
     return parser
 
