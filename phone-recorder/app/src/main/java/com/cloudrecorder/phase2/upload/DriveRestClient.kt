@@ -104,7 +104,7 @@ object DriveRestClient {
     }
 
     /**
-     * Creates a brand-new project's full folder set (Original/Proxy/Audio/Resolve),
+     * Creates a brand-new project's full folder set (Original/Proxy/Audio/Resolve/Export),
      * mirroring Phase 1's desktop `create-project` exactly. Refuses (AlreadyExists)
      * rather than silently reusing an existing project of the same name, consistent
      * with the desktop CLI's DuplicateProjectError behavior.
@@ -118,7 +118,7 @@ object DriveRestClient {
         }
 
         val project = createFolder(accessToken, projectName, projects)
-        listOf("Original", "Proxy", "Audio", "Resolve").forEach { createFolder(accessToken, it, project) }
+        listOf("Original", "Proxy", "Audio", "Resolve", "Export").forEach { createFolder(accessToken, it, project) }
         return CreateProjectResult.Created(project)
     }
 

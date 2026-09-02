@@ -9,7 +9,15 @@ Structure managed in My Drive:
           Proxy/
           Audio/
           Resolve/
+          Export/
       Archive/
+
+Export/ is where DaVinci Resolve's Deliver page should point its render
+output at (it lives under the same Drive-synced Projects/<ProjectName> tree
+as everything else) -- Resolve has no native "export to cloud" target, but
+since this folder is already inside Google Drive's synced local mirror,
+anything rendered there uploads to Drive automatically with no separate
+manual copy step.
 """
 
 from pipeline.drive_client import DriveClient
@@ -18,7 +26,7 @@ from pipeline.errors import DuplicateProjectError
 ROOT_FOLDER_NAME = "Content Creation"
 PROJECTS_FOLDER_NAME = "Projects"
 ARCHIVE_FOLDER_NAME = "Archive"
-PROJECT_SUBFOLDERS = ["Original", "Proxy", "Audio", "Resolve"]
+PROJECT_SUBFOLDERS = ["Original", "Proxy", "Audio", "Resolve", "Export"]
 
 
 class ProjectManager:
