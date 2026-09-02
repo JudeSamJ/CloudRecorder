@@ -5,3 +5,4 @@ __pycache__/
 .venv/
 venv/
 companion_state.db
+launcher.log

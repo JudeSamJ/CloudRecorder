@@ -15,9 +15,18 @@
 # also never touched, even the small ones -- they're not "apps you're using,"
 # killing them blind risks destabilizing Windows, and freeing a few MB from
 # an idle helper process makes no real difference to Resolve's performance.
-# The terminal process actually running this script (and its parents) is
-# also always protected, so the script can't kill itself mid-run and fail to
-# reach the "launch Resolve" step.
+# cmd/powershell/conhost/WindowsTerminal are ALSO always protected by name
+# (not just via PID-chain self-protection) -- the .bat -> cmd.exe ->
+# powershell.exe chain that runs this script owns exactly one visible
+# console window somewhere in that chain, and if that window ever got asked
+# to close, the script could kill its own host mid-run and never reach the
+# "launch Resolve" step. Protecting these by name is the reliable fix (a
+# PID-chain walk depends on a WMI snapshot lining up perfectly, which isn't
+# guaranteed); the tradeoff is any OTHER terminal windows you have open for
+# coding are also left alone -- close those by hand before clicking this.
+#
+# Every run appends to launcher.log next to this script, so a run that
+# didn't seem to do anything can be diagnosed after the fact.
 #
 # Run with -DryRun to see exactly what it WOULD close without closing
 # anything -- useful for checking the list before running it for real.
@@ -29,6 +38,16 @@ param(
 $ErrorActionPreference = "SilentlyContinue"
 
 $resolveExe = "C:\Program Files\Blackmagic Design\DaVinci Resolve\Resolve.exe"
+$logPath = Join-Path $PSScriptRoot "launcher.log"
+
+function Log($message) {
+    $line = "[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $message
+    Add-Content -Path $logPath -Value $line
+    Write-Host $message
+}
+
+Log "===================="
+Log "Launcher started (PID $PID, DryRun=$DryRun)"
 
 $protectedNames = @(
     # Windows shell / core system -- closing these can crash the desktop or destabilize Windows
@@ -37,6 +56,11 @@ $protectedNames = @(
     "ShellExperienceHost", "StartMenuExperienceHost", "SearchApp", "SearchHost",
     "TextInputHost", "RuntimeBroker", "ApplicationFrameHost", "SystemSettings",
     "conhost", "WudfHost", "spoolsv",
+    # This script's own execution chain -- protected by name, not just PID
+    # walk, since the .bat -> cmd -> powershell -> conhost chain's actual
+    # window-owning process isn't guaranteed and a PID-chain miss here would
+    # let the script close its own host mid-run.
+    "cmd", "powershell", "pwsh", "WindowsTerminal", "OpenConsole",
     # Security / antivirus
     "MsMpEng", "SecurityHealthService", "SecurityHealthSystray", "NisSrv",
     "avastui", "AvastSvc", "AVGUI", "avp", "mcshield", "NortonSecurity",
@@ -46,54 +70,53 @@ $protectedNames = @(
     "Resolve", "ResolveConfig", "BlackmagicRawPlayer"
 )
 
-# Protect the PID chain running this very script, so it can't accidentally
-# close its own terminal/host before it finishes and launches Resolve. One
-# bulk WMI query up front (not one query per level) so this stays fast.
-$parentById = @{}
-Get-CimInstance Win32_Process | ForEach-Object { $parentById[[int]$_.ProcessId] = [int]$_.ParentProcessId }
-
-$selfProtectedIds = New-Object System.Collections.Generic.HashSet[int]
-$walkId = $PID
-while ($walkId -and $walkId -ne 0 -and $selfProtectedIds.Add($walkId)) {
-    if (-not $parentById.ContainsKey($walkId)) { break }
-    $walkId = $parentById[$walkId]
-}
-
 Write-Host "=== DaVinci Resolve Production Mode ===" -ForegroundColor Cyan
 if ($DryRun) { Write-Host "(DRY RUN -- nothing will actually be closed)" -ForegroundColor Magenta }
 Write-Host "Closing all other visible apps (browsers, chat, coding sessions, game launchers, media players, etc.)..."
 
-$candidates = @(Get-Process | Where-Object {
-    $_.MainWindowHandle -ne 0 -and
-    ($protectedNames -notcontains $_.ProcessName) -and
-    (-not $selfProtectedIds.Contains($_.Id))
-})
+try {
+    $candidates = @(Get-Process | Where-Object {
+        $_.MainWindowHandle -ne 0 -and
+        ($protectedNames -notcontains $_.ProcessName)
+    })
+} catch {
+    Log "ERROR enumerating processes: $_"
+    $candidates = @()
+}
+
+Log "Candidates to close: $($candidates.Count)"
 
 if ($candidates.Count -eq 0) {
-    Write-Host "  Nothing else has a visible window right now."
+    Log "  Nothing else has a visible window right now."
 } else {
     foreach ($proc in $candidates) {
-        Write-Host "  Asking $($proc.ProcessName) (PID $($proc.Id)) - '$($proc.MainWindowTitle)' to close..."
+        Log "  Asking $($proc.ProcessName) (PID $($proc.Id)) - '$($proc.MainWindowTitle)' to close..."
         if (-not $DryRun) { $proc.CloseMainWindow() | Out-Null }
     }
     if (-not $DryRun) {
-        Write-Host "Waiting up to 6 seconds for graceful shutdown..."
+        Log "Waiting up to 6 seconds for graceful shutdown..."
         Start-Sleep -Seconds 6
         foreach ($proc in $candidates) {
             if (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue) {
-                Write-Host "  $($proc.ProcessName) is still running (likely has unsaved work or didn't respond) -- leaving it alone." -ForegroundColor Yellow
+                Log "  $($proc.ProcessName) is still running (likely has unsaved work or didn't respond) -- leaving it alone."
             }
         }
     }
 }
 
-Write-Host "Launching DaVinci Resolve..." -ForegroundColor Cyan
+Log "Launching DaVinci Resolve from: $resolveExe"
 if (-not $DryRun) {
     if (Test-Path $resolveExe) {
-        Start-Process $resolveExe
+        try {
+            Start-Process $resolveExe
+            Log "Start-Process succeeded."
+        } catch {
+            Log "ERROR launching Resolve: $_"
+        }
     } else {
-        Write-Host "Resolve.exe not found at expected path: $resolveExe" -ForegroundColor Red
+        Log "ERROR: Resolve.exe not found at expected path: $resolveExe"
     }
 }
 
+Log "Launcher finished."
 Start-Sleep -Seconds 3
