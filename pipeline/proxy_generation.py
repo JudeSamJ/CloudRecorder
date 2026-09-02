@@ -1,15 +1,19 @@
 """Automatic proxy generation from a Phase 4 master video.
 
-Codec/resolution choice: DNxHR LB, half of the master's resolution, PCM audio,
-in a .mov container. DNxHR is Avid's openly-specified, cross-platform editing
-codec and is still the standard recommendation for Resolve editing proxies on
-Windows (unlike ProRes, which historically has been more Mac-native, though
-ffmpeg's prores_ks encoder does work fine on Windows too — DNxHR remains the
-more conventional choice for a Resolve+Windows workflow and is what we're
-sticking with here). LB ("Low Bandwidth") is the profile explicitly meant for
-half/quarter-res proxy work, at an intra-frame-only bitrate that keeps
-scrubbing responsive in the editor — the entire point of a proxy, unlike a
-delivery codec like H.264 which trades scrub performance for compression.
+Codec/resolution choice: DNxHR LB, quarter of the master's resolution, PCM
+audio, in a .mov container. DNxHR is Avid's openly-specified, cross-platform
+editing codec and is still the standard recommendation for Resolve editing
+proxies on Windows (unlike ProRes, which historically has been more
+Mac-native, though ffmpeg's prores_ks encoder does work fine on Windows too —
+DNxHR remains the more conventional choice for a Resolve+Windows workflow and
+is what we're sticking with here). LB ("Low Bandwidth") is the profile
+explicitly meant for half/quarter-res proxy work, at an intra-frame-only
+bitrate that keeps scrubbing responsive in the editor — the entire point of a
+proxy, unlike a delivery codec like H.264 which trades scrub performance for
+compression. Quarter-res (not half) specifically because this pipeline also
+handles high-frame-rate (120fps) source footage, where an intra-only codec's
+per-frame cost multiplies with frame count — half-res proxies came out larger
+than the H.264 original at 120fps, defeating the point of a "lighter" proxy.
 
 Hardware acceleration honesty check: NVENC/Quick Sync only expose hardware
 ENCODERS for H.264/HEVC/AV1 — there is no hardware DNxHR encoder in ffmpeg.
@@ -47,7 +51,7 @@ from pipeline.errors import MasterNotFoundError, ProxyValidationError
 
 DURATION_TOLERANCE_SECONDS = 2.0
 DURATION_TOLERANCE_FRACTION = 0.02
-PROXY_CODEC_DESCRIPTION = "DNxHR LB, half-resolution, PCM audio, .mov container"
+PROXY_CODEC_DESCRIPTION = "DNxHR LB, quarter-resolution, PCM audio, .mov container"
 
 
 @dataclass
@@ -97,8 +101,8 @@ class ProxyGenerator:
             source_duration = ffmpeg_tools.probe_duration_seconds(master_path)
             source_width, source_height = ffmpeg_tools.probe_resolution(master_path)
             source_frame_rate = ffmpeg_tools.probe_frame_rate(master_path)
-            target_width = _even(source_width // 2)
-            target_height = _even(source_height // 2)
+            target_width = _even(source_width // 4)
+            target_height = _even(source_height // 4)
 
             hwaccel = ffmpeg_tools.detect_hwaccel()
             self._progress(
