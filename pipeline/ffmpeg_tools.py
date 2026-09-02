@@ -83,18 +83,21 @@ def probe_resolution(path: Path) -> tuple[int, int]:
 
 
 def probe_frame_rate(path: Path) -> str:
-    """Returns the source's frame rate as an ffmpeg-friendly rational string
-    (e.g. "30000/1001"), read from r_frame_rate. Resolve's proxy-linking check
-    rejects a proxy whose frame rate doesn't exactly match the original's —
-    without forcing this same value on the proxy encode, ffmpeg's own decode
-    timing (which can drift slightly from the nominal rate, especially after a
-    concat-demuxer join of multiple recording sessions) produces a proxy whose
-    average frame rate is close to but not bit-for-bit equal to the master's,
-    which is enough for Resolve to refuse to link it."""
+    """Returns the source's real frame rate as an ffmpeg-friendly rational
+    string, read from avg_frame_rate (nb_frames / duration) rather than
+    r_frame_rate. r_frame_rate is only the container's declared timebase —
+    for phone-recorded, variable-frame-rate footage this pipeline handles
+    (e.g. a stream tagged 120fps whose actual captured cadence averages
+    closer to 29.97fps), r_frame_rate is NOT the real frame rate. Resolve
+    detects and displays the real average ("Shot Frame Rate"), and its
+    proxy-linking check compares against that — forcing r_frame_rate onto
+    the proxy encode produces a proxy at a completely different, wrong
+    cadence from the original, which is exactly what caused Resolve's
+    "Invalid Proxy Selected" rejection."""
     result = subprocess.run(
         [
             "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=r_frame_rate",
+            "-show_entries", "stream=avg_frame_rate",
             "-of", "json", str(path),
         ],
         capture_output=True, text=True,
@@ -103,7 +106,7 @@ def probe_frame_rate(path: Path) -> str:
         raise FFmpegError(f"ffprobe could not read frame rate of {path.name}: {result.stderr.strip()}")
     try:
         data = json.loads(result.stdout)
-        return data["streams"][0]["r_frame_rate"]
+        return data["streams"][0]["avg_frame_rate"]
     except (KeyError, IndexError, json.JSONDecodeError) as exc:
         raise FFmpegError(f"ffprobe returned unexpected output for {path.name}: {exc}") from exc
 
