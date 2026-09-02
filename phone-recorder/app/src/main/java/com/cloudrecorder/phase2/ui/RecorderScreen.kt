@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Environment
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,6 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -172,12 +176,23 @@ private fun FullScreenRecordingView() {
                 ),
             ) { Text(if (torchOn) "⚡ Flash On" else "⚡ Flash") }
 
-            Button(
-                onClick = { context.startForegroundService(RecordingService.stopIntent(context)) },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD64545)),
-                shape = CircleShape,
-                modifier = Modifier.size(72.dp),
-            ) { Text("Stop", color = Color.White, style = MaterialTheme.typography.labelMedium) }
+            // Matches the standard camera-app record/stop control: a white ring
+            // with a red square inside (as opposed to a plain labeled button) --
+            // instantly recognizable as "recording, tap to stop" with no text needed.
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .border(3.dp, Color.White, CircleShape)
+                    .clickable { context.startForegroundService(RecordingService.stopIntent(context)) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .background(Color(0xFFD64545), RoundedCornerShape(6.dp)),
+                )
+            }
         }
     }
 }
