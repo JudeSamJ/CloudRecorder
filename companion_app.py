@@ -29,6 +29,7 @@ the same Drive state.
 import sys
 import threading
 import tkinter as tk
+from pathlib import Path
 from tkinter import messagebox, ttk
 
 import pystray
@@ -40,6 +41,12 @@ from pipeline.errors import PipelineError
 from pipeline.orchestrator import Orchestrator
 
 POLL_INTERVAL_SECONDS = 30
+
+# Auto-started via the Windows Startup folder (see setup_autostart.py), this
+# runs with no visible console -- print() output goes nowhere anyone can see.
+# A persistent log file is the only way to check what an unattended run
+# actually did; append mode, since this process may run for days.
+LOG_FILE_PATH = Path(__file__).resolve().parent / "companion_app.log"
 
 _log_lock = threading.Lock()
 _recent_log: list[str] = []
@@ -59,11 +66,19 @@ _STAGE_LABELS = {
 def _log(session_id: str, message: str) -> None:
     import time
 
-    line = f"[{time.strftime('%H:%M:%S')}] {session_id or '-'}: {message}"
+    line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {session_id or '-'}: {message}"
     with _log_lock:
         _recent_log.append(line)
         del _recent_log[:-_MAX_LOG_LINES]
-    print(line)
+        try:
+            with open(LOG_FILE_PATH, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass  # Best-effort -- a log write failure should never crash processing.
+    try:
+        print(line)
+    except OSError:
+        pass  # No console at all when launched via pythonw.exe -- fine, the file has it.
 
 
 def _recent_log_snapshot() -> list[str]:
