@@ -222,6 +222,14 @@ private fun SetupContent(
     var isCreatingProject by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
+    // freeBytes is otherwise only refreshed by RecordingService while actively
+    // recording -- without this, this screen shows a stale figure (e.g. still
+    // 0 B on first open, or the pre-clear value right after "Clear All Chunks")
+    // until the next recording happens to update it.
+    LaunchedEffect(Unit) {
+        RecordingState.freeBytes.value = StorageMonitor.freeBytes(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)!!)
+    }
+
     Scaffold { padding ->
         Column(
             modifier = Modifier
@@ -414,13 +422,18 @@ private suspend fun createNewProject(context: Context, projectName: String, onDo
 }
 
 private fun clearAllChunks(context: Context) {
-    val root = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "sessions")
-    root.deleteRecursively()
+    val moviesDir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)!!
+    val root = File(moviesDir, "sessions")
+    val deletedCleanly = root.deleteRecursively()
+    if (!deletedCleanly) {
+        EventLogger.log(LogLevel.WARN, "Some chunk files could not be deleted (may be locked by an in-progress upload) — free storage may not fully reflect this clear")
+    }
     UploadRepository.getInstance(context).clearAll()
     RecordingState.chunkCount.value = 0
     RecordingState.totalBytes.value = 0L
     RecordingState.lastSessionSummary.value = null
     RecordingState.logEntries.value = emptyList()
+    RecordingState.freeBytes.value = StorageMonitor.freeBytes(moviesDir)
     EventLogger.log(LogLevel.INFO, "Cleared all recorded chunks and upload queue from device storage")
 }
 
