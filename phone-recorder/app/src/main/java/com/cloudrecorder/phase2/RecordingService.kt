@@ -61,6 +61,7 @@ class RecordingService : LifecycleService() {
         const val ACTION_STOP = "com.cloudrecorder.phase2.action.STOP"
         const val EXTRA_QUALITY_NAME = "quality_name"
         const val EXTRA_FRAME_RATE = "frame_rate"
+        const val EXTRA_LENS_FACING = "lens_facing"
         const val EXTRA_CHUNK_INTERVAL_SECONDS = "chunk_interval_seconds"
         const val EXTRA_PROJECT_NAME = "project_name"
 
@@ -73,6 +74,7 @@ class RecordingService : LifecycleService() {
             context: Context,
             quality: Quality,
             frameRate: Int,
+            lensFacing: Int,
             chunkIntervalSeconds: Int,
             projectName: String,
         ): Intent =
@@ -80,6 +82,7 @@ class RecordingService : LifecycleService() {
                 action = ACTION_START
                 putExtra(EXTRA_QUALITY_NAME, QualityUtils.name(quality))
                 putExtra(EXTRA_FRAME_RATE, frameRate)
+                putExtra(EXTRA_LENS_FACING, lensFacing)
                 putExtra(EXTRA_CHUNK_INTERVAL_SECONDS, chunkIntervalSeconds)
                 putExtra(EXTRA_PROJECT_NAME, projectName)
             }
@@ -132,6 +135,7 @@ class RecordingService : LifecycleService() {
 
         val quality = QualityUtils.fromName(intent.getStringExtra(EXTRA_QUALITY_NAME))
         val frameRate = intent.getIntExtra(EXTRA_FRAME_RATE, DEFAULT_FPS)
+        val lensFacing = intent.getIntExtra(EXTRA_LENS_FACING, CameraSelector.LENS_FACING_BACK)
         val intervalSeconds = intent.getIntExtra(EXTRA_CHUNK_INTERVAL_SECONDS, 8)
         projectName = intent.getStringExtra(EXTRA_PROJECT_NAME)?.trim().takeUnless { it.isNullOrEmpty() }
             ?: "Untitled"
@@ -153,7 +157,7 @@ class RecordingService : LifecycleService() {
         acquireWakeLock()
         startForegroundNotification()
         startTicker(intervalSeconds)
-        initCameraAndBegin(quality, frameRate)
+        initCameraAndBegin(quality, frameRate, lensFacing)
     }
 
     private fun createSessionDir(): File {
@@ -228,19 +232,18 @@ class RecordingService : LifecycleService() {
         }
     }
 
-    private fun initCameraAndBegin(requestedQuality: Quality, frameRate: Int) {
+    private fun initCameraAndBegin(requestedQuality: Quality, frameRate: Int, lensFacing: Int) {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {
                 val provider = future.get()
                 cameraProvider = provider
 
-                val cameraInfo = CameraSelector.DEFAULT_BACK_CAMERA
-                    .filter(provider.availableCameraInfos)
-                    .firstOrNull()
+                val cameraSelector = cameraSelectorFor(lensFacing)
+                val cameraInfo = findCameraInfo(lensFacing, provider.availableCameraInfos)
 
                 if (cameraInfo == null) {
-                    EventLogger.log(LogLevel.ERROR, "No back camera available on this device")
+                    EventLogger.log(LogLevel.ERROR, "No ${lensFacingLabel(lensFacing)} camera available on this device")
                     requestFullStop("no_camera")
                     return@addListener
                 }
@@ -278,13 +281,14 @@ class RecordingService : LifecycleService() {
                 val previewUseCase = previewBuilder.build()
 
                 provider.unbindAll()
-                val camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, capture, previewUseCase)
+                val camera = provider.bindToLifecycle(this, cameraSelector, capture, previewUseCase)
                 CameraPreviewBridge.preview.value = previewUseCase
                 CameraPreviewBridge.camera.value = camera
+                CameraPreviewBridge.lensFacing.value = lensFacing
 
                 EventLogger.log(
                     LogLevel.INFO,
-                    "Camera bound. Requested quality=${QualityUtils.name(requestedQuality)}, " +
+                    "Camera bound (${lensFacingLabel(lensFacing)}). Requested quality=${QualityUtils.name(requestedQuality)}, " +
                         "using=${QualityUtils.name(effectiveQuality)}, frameRate=${frameRate}fps, " +
                         "device supports=${supported.joinToString { QualityUtils.name(it) }}",
                 )
@@ -462,6 +466,7 @@ class RecordingService : LifecycleService() {
         CameraPreviewBridge.preview.value = null
         CameraPreviewBridge.camera.value = null
         CameraPreviewBridge.torchOn.value = false
+        CameraPreviewBridge.lensFacing.value = CameraSelector.LENS_FACING_BACK
         releaseWakeLock()
 
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -510,6 +515,7 @@ class RecordingService : LifecycleService() {
         CameraPreviewBridge.preview.value = null
         CameraPreviewBridge.camera.value = null
         CameraPreviewBridge.torchOn.value = false
+        CameraPreviewBridge.lensFacing.value = CameraSelector.LENS_FACING_BACK
         releaseWakeLock()
         super.onDestroy()
     }

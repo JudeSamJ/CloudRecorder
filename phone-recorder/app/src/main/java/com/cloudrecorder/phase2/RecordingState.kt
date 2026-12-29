@@ -1,5 +1,6 @@
 package com.cloudrecorder.phase2
 
+import androidx.camera.core.CameraSelector
 import androidx.camera.video.Quality
 import com.cloudrecorder.phase2.upload.UploadStats
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +18,11 @@ object RecordingState {
     val selectedQuality = MutableStateFlow<Quality?>(null)
     val availableFrameRates = MutableStateFlow<List<Int>>(listOf(30))
     val selectedFrameRate = MutableStateFlow(30)
+    // CameraSelector.LENS_FACING_BACK / LENS_FACING_FRONT — stored as the plain Int
+    // constant (not a CameraSelector itself) so it round-trips through the Intent
+    // extra to RecordingService without needing a Parcelable wrapper.
+    val selectedLensFacing = MutableStateFlow(CameraSelector.LENS_FACING_BACK)
+    val hasFrontCamera = MutableStateFlow(false)
     val chunkIntervalSeconds = MutableStateFlow(8)
     val projectName = MutableStateFlow("")
     val signedInEmail = MutableStateFlow<String?>(null)

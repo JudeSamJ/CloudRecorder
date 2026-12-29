@@ -1,6 +1,7 @@
 package com.cloudrecorder.phase2
 
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -18,4 +19,9 @@ object CameraPreviewBridge {
     val preview = MutableStateFlow<Preview?>(null)
     val camera = MutableStateFlow<Camera?>(null)
     val torchOn = MutableStateFlow(false)
+    // Which camera the currently-bound preview is actually showing, so the UI can
+    // mirror the on-screen preview for the front camera (the universal selfie-view
+    // convention) without needing to separately track what RecordingService chose.
+    val lensFacing = MutableStateFlow(CameraSelector.LENS_FACING_BACK)
 }
+

@@ -44,9 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.camera.core.CameraSelector
 import androidx.camera.video.Quality
 import androidx.camera.view.PreviewView
 import com.cloudrecorder.phase2.CameraPreviewBridge
@@ -70,6 +72,7 @@ fun RecorderScreen(
     onRequestPermissions: () -> Unit,
     onSignIn: () -> Unit,
     onProjectNameChanged: (String) -> Unit,
+    onLensFacingChanged: () -> Unit,
 ) {
     val context = LocalContext.current
 
@@ -85,7 +88,7 @@ fun RecorderScreen(
             if (isRecording) {
                 FullScreenRecordingView()
             } else {
-                SetupContent(context, onSignIn, onProjectNameChanged)
+                SetupContent(context, onSignIn, onProjectNameChanged, onLensFacingChanged)
             }
         }
     }
@@ -121,10 +124,14 @@ private fun FullScreenRecordingView() {
     val freeBytes by RecordingState.freeBytes.collectAsState()
     val camera by CameraPreviewBridge.camera.collectAsState()
     val torchOn by CameraPreviewBridge.torchOn.collectAsState()
+    val lensFacing by CameraPreviewBridge.lensFacing.collectAsState()
     val context = LocalContext.current
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        CameraPreview(modifier = Modifier.fillMaxSize())
+        CameraPreview(
+            modifier = Modifier.fillMaxSize(),
+            mirror = lensFacing == CameraSelector.LENS_FACING_FRONT,
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth()
@@ -185,11 +192,14 @@ private fun SetupContent(
     context: Context,
     onSignIn: () -> Unit,
     onProjectNameChanged: (String) -> Unit,
+    onLensFacingChanged: () -> Unit,
 ) {
     val availableQualities by RecordingState.availableQualities.collectAsState()
     val selectedQuality by RecordingState.selectedQuality.collectAsState()
     val availableFrameRates by RecordingState.availableFrameRates.collectAsState()
     val selectedFrameRate by RecordingState.selectedFrameRate.collectAsState()
+    val hasFrontCamera by RecordingState.hasFrontCamera.collectAsState()
+    val selectedLensFacing by RecordingState.selectedLensFacing.collectAsState()
     val chunkInterval by RecordingState.chunkIntervalSeconds.collectAsState()
     val chunkCount by RecordingState.chunkCount.collectAsState()
     val totalBytes by RecordingState.totalBytes.collectAsState()
@@ -274,6 +284,15 @@ private fun SetupContent(
                 onSelect = { RecordingState.selectedFrameRate.value = it },
             )
             Spacer(Modifier.height(8.dp))
+            CameraFacingPicker(
+                hasFrontCamera = hasFrontCamera,
+                selected = selectedLensFacing,
+                onSelect = {
+                    RecordingState.selectedLensFacing.value = it
+                    onLensFacingChanged()
+                },
+            )
+            Spacer(Modifier.height(8.dp))
             ChunkIntervalPicker(
                 selected = chunkInterval,
                 onSelect = { RecordingState.chunkIntervalSeconds.value = it },
@@ -298,7 +317,9 @@ private fun SetupContent(
                     onClick = {
                         val quality = selectedQuality ?: Quality.HD
                         context.startForegroundService(
-                            RecordingService.startIntent(context, quality, selectedFrameRate, chunkInterval, projectName),
+                            RecordingService.startIntent(
+                                context, quality, selectedFrameRate, selectedLensFacing, chunkInterval, projectName,
+                            ),
                         )
                     },
                     enabled = selectedQuality != null && projectName.isNotBlank(),
@@ -345,16 +366,23 @@ private fun SetupContent(
  * Recording itself runs entirely in the service regardless of whether this is ever
  * shown — this just gives the Preview use case a Surface to render into while the
  * Activity is visible; nothing here affects background recording reliability.
+ *
+ * [mirror] flips the on-screen preview horizontally for the front camera — the
+ * universal selfie-view convention (what you see matches what you'd see in a
+ * mirror, not what ends up in the recorded file, which is never flipped).
  */
 @Composable
-private fun CameraPreview(modifier: Modifier = Modifier) {
+private fun CameraPreview(modifier: Modifier = Modifier, mirror: Boolean = false) {
     val previewUseCase by CameraPreviewBridge.preview.collectAsState()
     val context = LocalContext.current
     val previewView = remember {
         PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.PERFORMANCE }
     }
 
-    AndroidView(modifier = modifier, factory = { previewView })
+    AndroidView(
+        modifier = if (mirror) modifier.graphicsLayer(scaleX = -1f) else modifier,
+        factory = { previewView },
+    )
 
     LaunchedEffect(previewUseCase) {
         previewUseCase?.setSurfaceProvider(previewView.surfaceProvider)
@@ -485,6 +513,27 @@ private fun FrameRatePicker(available: List<Int>, selected: Int, onSelect: (Int)
                     label = { Text("${fps}fps") },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun CameraFacingPicker(hasFrontCamera: Boolean, selected: Int, onSelect: (Int) -> Unit) {
+    Column {
+        Text("Camera", style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = selected == CameraSelector.LENS_FACING_BACK,
+                onClick = { onSelect(CameraSelector.LENS_FACING_BACK) },
+                label = { Text("Back") },
+            )
+            FilterChip(
+                selected = selected == CameraSelector.LENS_FACING_FRONT,
+                onClick = { onSelect(CameraSelector.LENS_FACING_FRONT) },
+                enabled = hasFrontCamera,
+                label = { Text(if (hasFrontCamera) "Front" else "Front (unavailable)") },
+            )
         }
     }
 }
