@@ -1,6 +1,8 @@
 package com.cloudrecorder.phase2.upload
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -47,6 +49,14 @@ object DriveRestClient {
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
+    // Guards find-or-create folder resolution. Without this, concurrent chunk
+    // uploads (WorkManager runs several at once) can each see "folder doesn't
+    // exist yet" and each create their own copy — scattering chunks across
+    // duplicate Content Creation/Projects/<name>/Original trees instead of one.
+    // A single global lock (not per-path) is fine here: folder resolution only
+    // runs until it's cached per project, so contention is brief and rare.
+    private val folderMutex = Mutex()
+
     suspend fun findFolder(accessToken: String, name: String, parentId: String?): String? =
         withContext(Dispatchers.IO) {
             val parent = parentId ?: "root"
@@ -91,9 +101,10 @@ object DriveRestClient {
             }
         }
 
-    suspend fun ensureFolder(accessToken: String, name: String, parentId: String?): String {
-        return findFolder(accessToken, name, parentId) ?: createFolder(accessToken, name, parentId)
-    }
+    suspend fun ensureFolder(accessToken: String, name: String, parentId: String?): String =
+        folderMutex.withLock {
+            findFolder(accessToken, name, parentId) ?: createFolder(accessToken, name, parentId)
+        }
 
     /** Content Creation/Projects/<projectName>/Original — mirrors the Phase 1 desktop layout. */
     suspend fun ensureProjectOriginalFolder(accessToken: String, projectName: String): String {
@@ -113,11 +124,15 @@ object DriveRestClient {
         val root = ensureFolder(accessToken, "Content Creation", null)
         val projects = ensureFolder(accessToken, "Projects", root)
 
-        if (findFolder(accessToken, projectName, projects) != null) {
-            return CreateProjectResult.AlreadyExists
+        // Same find-or-create race as ensureFolder (a concurrent chunk upload could
+        // be resolving/creating this exact project folder at the same time via
+        // ensureProjectOriginalFolder) — same lock, so the two paths can't race
+        // each other into creating duplicate project folders either.
+        val project = folderMutex.withLock {
+            val existing = findFolder(accessToken, projectName, projects)
+            if (existing != null) return@createProjectStructure CreateProjectResult.AlreadyExists
+            createFolder(accessToken, projectName, projects)
         }
-
-        val project = createFolder(accessToken, projectName, projects)
         listOf("Original", "Proxy", "Audio", "Resolve").forEach { createFolder(accessToken, it, project) }
         return CreateProjectResult.Created(project)
     }
