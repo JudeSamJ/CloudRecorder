@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Environment
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -219,118 +221,126 @@ private fun SetupContent(
         Column(
             modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
         ) {
-            Text("CloudRecorder — Phase 3", style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(12.dp))
+            // Scrollable: on a shorter screen (or with the camera/quality/frame-rate
+            // pickers all expanded) this content is taller than the screen. Without
+            // scrolling here, everything below the fold — including Start Recording
+            // itself — becomes genuinely unreachable, not just hidden a tap away.
+            Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            ) {
+                Text("CloudRecorder — Phase 3", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(12.dp))
 
-            SignInRow(signedInEmail = signedInEmail, onSignIn = onSignIn)
-            Spacer(Modifier.height(8.dp))
+                SignInRow(signedInEmail = signedInEmail, onSignIn = onSignIn)
+                Spacer(Modifier.height(8.dp))
 
-            if (!isOnline) {
-                InfoBanner(
-                    "Offline — chunks record and buffer locally as usual. They only " +
-                        "upload (and the local buffer only stays small) while you're " +
-                        "connected; uploads resume automatically once you're back online.",
+                if (!isOnline) {
+                    InfoBanner(
+                        "Offline — chunks record and buffer locally as usual. They only " +
+                            "upload (and the local buffer only stays small) while you're " +
+                            "connected; uploads resume automatically once you're back online.",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                } else if (signedInEmail == null) {
+                    InfoBanner("Not signed in — recording still works, but chunks won't upload until you sign in above.")
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                OutlinedTextField(
+                    value = projectName,
+                    onValueChange = {
+                        RecordingState.projectName.value = it
+                        onProjectNameChanged(it)
+                    },
+                    label = { Text("Project name (matches Phase 1 Drive project)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
-            } else if (signedInEmail == null) {
-                InfoBanner("Not signed in — recording still works, but chunks won't upload until you sign in above.")
-                Spacer(Modifier.height(8.dp))
-            }
-
-            OutlinedTextField(
-                value = projectName,
-                onValueChange = {
-                    RecordingState.projectName.value = it
-                    onProjectNameChanged(it)
-                },
-                label = { Text("Project name (matches Phase 1 Drive project)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = {
-                    isCreatingProject = true
-                    coroutineScope.launch {
-                        createNewProject(context, projectName) { isCreatingProject = false }
-                    }
-                },
-                enabled = !isCreatingProject && projectName.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (isCreatingProject) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.size(8.dp))
-                    Text("Creating...")
-                } else {
-                    Text("Create New Project in Drive")
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-
-            QualityPicker(
-                available = QualityUtils.sortedHighestFirst(availableQualities),
-                selected = selectedQuality,
-                onSelect = { RecordingState.selectedQuality.value = it },
-            )
-            Spacer(Modifier.height(8.dp))
-            FrameRatePicker(
-                available = availableFrameRates,
-                selected = selectedFrameRate,
-                onSelect = { RecordingState.selectedFrameRate.value = it },
-            )
-            Spacer(Modifier.height(8.dp))
-            CameraFacingPicker(
-                hasFrontCamera = hasFrontCamera,
-                selected = selectedLensFacing,
-                onSelect = {
-                    RecordingState.selectedLensFacing.value = it
-                    onLensFacingChanged()
-                },
-            )
-            Spacer(Modifier.height(8.dp))
-            ChunkIntervalPicker(
-                selected = chunkInterval,
-                onSelect = { RecordingState.chunkIntervalSeconds.value = it },
-            )
-            Spacer(Modifier.height(16.dp))
-
-            StatsCard(
-                isRecording = false,
-                elapsedMs = 0L,
-                chunkCount = chunkCount,
-                totalBytes = totalBytes,
-                freeBytes = freeBytes,
-            )
-
-            Spacer(Modifier.height(8.dp))
-            UploadStatsCard(uploadStats)
-
-            Spacer(Modifier.height(12.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
+                OutlinedButton(
                     onClick = {
-                        val quality = selectedQuality ?: Quality.HD
-                        context.startForegroundService(
-                            RecordingService.startIntent(
-                                context, quality, selectedFrameRate, selectedLensFacing, chunkInterval, projectName,
-                            ),
-                        )
+                        isCreatingProject = true
+                        coroutineScope.launch {
+                            createNewProject(context, projectName) { isCreatingProject = false }
+                        }
                     },
-                    enabled = selectedQuality != null && projectName.isNotBlank(),
-                ) { Text("Start Recording") }
-
-                OutlinedButton(onClick = { showClearConfirm = true }) { Text("Clear All Chunks") }
-            }
-
-            summary?.let {
+                    enabled = !isCreatingProject && projectName.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (isCreatingProject) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        Text("Creating...")
+                    } else {
+                        Text("Create New Project in Drive")
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
-                SummaryCard(it.totalChunks, it.totalBytes, it.totalDurationMs, it.stoppedReason)
+
+                QualityPicker(
+                    available = QualityUtils.sortedHighestFirst(availableQualities),
+                    selected = selectedQuality,
+                    onSelect = { RecordingState.selectedQuality.value = it },
+                )
+                Spacer(Modifier.height(8.dp))
+                FrameRatePicker(
+                    available = availableFrameRates,
+                    selected = selectedFrameRate,
+                    onSelect = { RecordingState.selectedFrameRate.value = it },
+                )
+                Spacer(Modifier.height(8.dp))
+                CameraFacingPicker(
+                    hasFrontCamera = hasFrontCamera,
+                    selected = selectedLensFacing,
+                    onSelect = {
+                        RecordingState.selectedLensFacing.value = it
+                        onLensFacingChanged()
+                    },
+                )
+                Spacer(Modifier.height(8.dp))
+                ChunkIntervalPicker(
+                    selected = chunkInterval,
+                    onSelect = { RecordingState.chunkIntervalSeconds.value = it },
+                )
+                Spacer(Modifier.height(16.dp))
+
+                StatsCard(
+                    isRecording = false,
+                    elapsedMs = 0L,
+                    chunkCount = chunkCount,
+                    totalBytes = totalBytes,
+                    freeBytes = freeBytes,
+                )
+
+                Spacer(Modifier.height(8.dp))
+                UploadStatsCard(uploadStats)
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = {
+                            val quality = selectedQuality ?: Quality.HD
+                            context.startForegroundService(
+                                RecordingService.startIntent(
+                                    context, quality, selectedFrameRate, selectedLensFacing, chunkInterval, projectName,
+                                ),
+                            )
+                        },
+                        enabled = selectedQuality != null && projectName.isNotBlank(),
+                    ) { Text("Start Recording") }
+
+                    OutlinedButton(onClick = { showClearConfirm = true }) { Text("Clear All Chunks") }
+                }
+
+                summary?.let {
+                    Spacer(Modifier.height(12.dp))
+                    SummaryCard(it.totalChunks, it.totalBytes, it.totalDurationMs, it.stoppedReason)
+                }
             }
 
             Spacer(Modifier.height(16.dp))
@@ -338,7 +348,7 @@ private fun SetupContent(
             Spacer(Modifier.height(4.dp))
             LogList(
                 entries = logEntries.map { it.formatted() to it.level },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.height(160.dp),
             )
         }
     }
