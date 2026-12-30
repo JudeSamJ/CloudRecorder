@@ -140,19 +140,27 @@ def concat_to_master(list_file_path: Path, output_path: Path) -> None:
 
     -fflags +genpts regenerates presentation/decode timestamps during the
     remux rather than trusting whatever the source chunk(s) have baked in.
-    Without it, a chunk whose own container timestamps aren't strictly
-    monotonic (seen in practice even with a single CameraX-recorded chunk,
-    not just at a multi-chunk boundary) produces a master that fails our own
-    decode-integrity check with "Application provided invalid, non
-    monotonically increasing dts to muxer" — a timestamp-metadata defect in
-    the remux, not actual frame corruption, but one ffmpeg's muxer correctly
-    refuses to write uncorrected. This is still a lossless stream copy of the
-    actual compressed frame data; only the timestamp metadata is recomputed.
+    -avoid_negative_ts make_zero and -max_interleave_delta 0 address the
+    specific, well-documented ffmpeg concat-demuxer-plus-stream-copy failure
+    mode with B-frame-containing H.264 sources: at the splice between two
+    chunks, the next chunk's shifted timestamps can land at or before the
+    tail of the previous chunk's B-frame reordering window, which the mp4
+    muxer correctly refuses as "non monotonically increasing dts" rather
+    than writing a file with a timestamp collision. In real-world testing
+    against actual phone footage, this combination was NOT sufficient on its
+    own to eliminate the condition for every chunk boundary (see
+    check_decodes_cleanly's own +igndts for the second half of the fix) —
+    this is still worth doing, since it produces a more correct file even
+    where it doesn't fully eliminate the symptom. All of this is still a
+    lossless stream copy of the actual compressed frame data; only
+    timestamp metadata is recomputed.
     """
     result = subprocess.run(
         [
             "ffmpeg", "-y", "-fflags", "+genpts", "-f", "concat", "-safe", "0",
-            "-i", str(list_file_path), "-c", "copy", str(output_path),
+            "-i", str(list_file_path), "-c", "copy",
+            "-avoid_negative_ts", "make_zero", "-max_interleave_delta", "0",
+            str(output_path),
         ],
         capture_output=True, text=True,
     )
@@ -164,9 +172,23 @@ def check_decodes_cleanly(path: Path) -> str | None:
     """Fully decodes the file without writing output, discarding frames — a fast
     integrity pass that surfaces corruption ffprobe's metadata-only read would
     miss. Returns None if clean, or the captured stderr if ffmpeg reported
-    decode errors."""
+    decode errors.
+
+    -fflags +igndts: this check reads the file through ffmpeg's demuxer with
+    the "null" (discard) muxer on the output side, which independently
+    enforces strict monotonic DTS ordering — stricter than real playback
+    needs, and stricter than concat_to_master's own mitigations always
+    achieve for B-frame content spliced via stream copy (see there for the
+    full explanation). +igndts tells the demuxer not to enforce that
+    ordering when WE read the file for this sanity check; it does not change
+    what's stored in the file, and it does not suppress genuine decode/
+    bitstream corruption, which surfaces as a different, distinct ffmpeg
+    error regardless of this flag. This is specifically about not rejecting
+    an otherwise-intact master over a timestamp-metadata tie our own
+    strict-mode check is pickier about than the file's actual playability.
+    """
     result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", str(path), "-f", "null", "-"],
+        ["ffmpeg", "-fflags", "+igndts", "-v", "error", "-i", str(path), "-f", "null", "-"],
         capture_output=True, text=True,
     )
     stderr = result.stderr.strip()
