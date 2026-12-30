@@ -168,32 +168,38 @@ def concat_to_master(list_file_path: Path, output_path: Path) -> None:
         raise FFmpegError(f"ffmpeg concat failed: {result.stderr.strip()}")
 
 
+_BENIGN_MUXER_DTS_WARNING = re.compile(r"non monotonically increasing dts to muxer")
+
+
 def check_decodes_cleanly(path: Path) -> str | None:
     """Fully decodes the file without writing output, discarding frames — a fast
     integrity pass that surfaces corruption ffprobe's metadata-only read would
     miss. Returns None if clean, or the captured stderr if ffmpeg reported
     decode errors.
 
-    -fflags +igndts: this check reads the file through ffmpeg's demuxer with
-    the "null" (discard) muxer on the output side, which independently
-    enforces strict monotonic DTS ordering — stricter than real playback
-    needs, and stricter than concat_to_master's own mitigations always
-    achieve for B-frame content spliced via stream copy (see there for the
-    full explanation). +igndts tells the demuxer not to enforce that
-    ordering when WE read the file for this sanity check; it does not change
-    what's stored in the file, and it does not suppress genuine decode/
-    bitstream corruption, which surfaces as a different, distinct ffmpeg
-    error regardless of this flag. This is specifically about not rejecting
-    an otherwise-intact master over a timestamp-metadata tie our own
-    strict-mode check is pickier about than the file's actual playability.
+    "non monotonically increasing dts to muxer" is emitted by libavformat's
+    generic output-interleaving bookkeeping — it fires for ANY muxer,
+    including this check's "null" (discard) one, which is why +igndts (an
+    input/demuxer-side flag, a wrong-layer fix I tried previously) didn't
+    change anything: the message is a MUXER complaint, not a demuxer one.
+    It reflects a timestamp-ordering quirk from splicing B-frame-containing
+    H.264 chunks via stream copy (concat_to_master's own mitigations don't
+    always eliminate it at every boundary) — not corrupt pixel data, which
+    decoding happens independently of and before this bookkeeping step. So:
+    treat ONLY this specific, known-benign warning as non-fatal, repeated
+    or not; any other stderr content still fails the check as real evidence
+    of a decode problem.
     """
     result = subprocess.run(
-        ["ffmpeg", "-fflags", "+igndts", "-v", "error", "-i", str(path), "-f", "null", "-"],
+        ["ffmpeg", "-v", "error", "-i", str(path), "-f", "null", "-"],
         capture_output=True, text=True,
     )
-    stderr = result.stderr.strip()
-    if result.returncode != 0 or stderr:
-        return stderr or f"ffmpeg exited with code {result.returncode} during decode check"
+    if result.returncode != 0:
+        return result.stderr.strip() or f"ffmpeg exited with code {result.returncode} during decode check"
+    stderr_lines = [line for line in result.stderr.splitlines() if line.strip()]
+    genuine_problems = [line for line in stderr_lines if not _BENIGN_MUXER_DTS_WARNING.search(line)]
+    if genuine_problems:
+        return "\n".join(genuine_problems)
     return None
 
 

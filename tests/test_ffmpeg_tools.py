@@ -2,7 +2,6 @@ from pathlib import Path
 
 from pipeline import ffmpeg_tools, proxy_generation
 
-
 def test_write_concat_list_format(tmp_path):
     chunks = [Path("/videos/chunk_0001.mp4"), Path("/videos/chunk_0002.mp4")]
     list_file = tmp_path / "list.txt"
@@ -56,3 +55,56 @@ def test_even_rounds_odd_down():
 def test_even_leaves_even_untouched():
     assert proxy_generation._even(1920) == 1920
     assert proxy_generation._even(0) == 0
+
+
+class _FakeCompletedProcess:
+    def __init__(self, returncode, stderr):
+        self.returncode = returncode
+        self.stderr = stderr
+
+
+def test_check_decodes_cleanly_passes_on_only_benign_dts_warnings(monkeypatch):
+    # Exactly the real-world pattern reported: the same muxer warning repeated
+    # many times, exit code 0, no other content.
+    fake_stderr = "\n".join(
+        f"[null @ 0x1234] Application provided invalid, non monotonically increasing dts to muxer in stream 0: {i} >= {i}"
+        for i in (47, 129, 210, 289)
+    )
+    monkeypatch.setattr(
+        ffmpeg_tools.subprocess, "run",
+        lambda *a, **k: _FakeCompletedProcess(0, fake_stderr),
+    )
+    assert ffmpeg_tools.check_decodes_cleanly(Path("/fake/master.mp4")) is None
+
+
+def test_check_decodes_cleanly_fails_on_genuine_error_mixed_with_benign_warning(monkeypatch):
+    fake_stderr = (
+        "[null @ 0x1234] Application provided invalid, non monotonically increasing dts to muxer in stream 0: 47 >= 47\n"
+        "[h264 @ 0x5678] Invalid NAL unit size, corrupt bitstream\n"
+    )
+    monkeypatch.setattr(
+        ffmpeg_tools.subprocess, "run",
+        lambda *a, **k: _FakeCompletedProcess(0, fake_stderr),
+    )
+    result = ffmpeg_tools.check_decodes_cleanly(Path("/fake/master.mp4"))
+    assert result is not None
+    assert "corrupt bitstream" in result
+    assert "non monotonically increasing" not in result  # benign line filtered out
+
+
+def test_check_decodes_cleanly_passes_on_empty_stderr(monkeypatch):
+    monkeypatch.setattr(
+        ffmpeg_tools.subprocess, "run",
+        lambda *a, **k: _FakeCompletedProcess(0, ""),
+    )
+    assert ffmpeg_tools.check_decodes_cleanly(Path("/fake/master.mp4")) is None
+
+
+def test_check_decodes_cleanly_fails_on_nonzero_exit_even_with_empty_stderr(monkeypatch):
+    monkeypatch.setattr(
+        ffmpeg_tools.subprocess, "run",
+        lambda *a, **k: _FakeCompletedProcess(1, ""),
+    )
+    result = ffmpeg_tools.check_decodes_cleanly(Path("/fake/master.mp4"))
+    assert result is not None
+    assert "exited with code 1" in result
