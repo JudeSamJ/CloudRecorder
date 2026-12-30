@@ -136,10 +136,22 @@ def write_concat_list(chunk_paths: list[Path], list_file_path: Path) -> None:
 
 def concat_to_master(list_file_path: Path, output_path: Path) -> None:
     """Stream-copies chunks per the concat list into a single master file.
-    Raises FFmpegError with ffmpeg's stderr on failure."""
+    Raises FFmpegError with ffmpeg's stderr on failure.
+
+    -fflags +genpts regenerates presentation/decode timestamps during the
+    remux rather than trusting whatever the source chunk(s) have baked in.
+    Without it, a chunk whose own container timestamps aren't strictly
+    monotonic (seen in practice even with a single CameraX-recorded chunk,
+    not just at a multi-chunk boundary) produces a master that fails our own
+    decode-integrity check with "Application provided invalid, non
+    monotonically increasing dts to muxer" — a timestamp-metadata defect in
+    the remux, not actual frame corruption, but one ffmpeg's muxer correctly
+    refuses to write uncorrected. This is still a lossless stream copy of the
+    actual compressed frame data; only the timestamp metadata is recomputed.
+    """
     result = subprocess.run(
         [
-            "ffmpeg", "-y", "-f", "concat", "-safe", "0",
+            "ffmpeg", "-y", "-fflags", "+genpts", "-f", "concat", "-safe", "0",
             "-i", str(list_file_path), "-c", "copy", str(output_path),
         ],
         capture_output=True, text=True,
