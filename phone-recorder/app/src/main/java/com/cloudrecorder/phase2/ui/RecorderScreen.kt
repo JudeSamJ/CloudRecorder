@@ -6,6 +6,8 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,8 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -50,9 +50,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.camera.core.CameraSelector
 import androidx.camera.video.Quality
 import androidx.camera.view.PreviewView
 import com.cloudrecorder.phase2.CameraPreviewBridge
@@ -76,6 +78,7 @@ fun RecorderScreen(
     onRequestPermissions: () -> Unit,
     onSignIn: () -> Unit,
     onProjectNameChanged: (String) -> Unit,
+    onLensFacingChanged: () -> Unit,
 ) {
     val context = LocalContext.current
 
@@ -91,7 +94,7 @@ fun RecorderScreen(
             if (isRecording) {
                 FullScreenRecordingView()
             } else {
-                SetupContent(context, onSignIn, onProjectNameChanged)
+                SetupContent(context, onSignIn, onProjectNameChanged, onLensFacingChanged)
             }
         }
     }
@@ -127,10 +130,14 @@ private fun FullScreenRecordingView() {
     val freeBytes by RecordingState.freeBytes.collectAsState()
     val camera by CameraPreviewBridge.camera.collectAsState()
     val torchOn by CameraPreviewBridge.torchOn.collectAsState()
+    val lensFacing by CameraPreviewBridge.lensFacing.collectAsState()
     val context = LocalContext.current
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        CameraPreview(modifier = Modifier.fillMaxSize())
+        CameraPreview(
+            modifier = Modifier.fillMaxSize(),
+            mirror = lensFacing == CameraSelector.LENS_FACING_FRONT,
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth()
@@ -202,11 +209,14 @@ private fun SetupContent(
     context: Context,
     onSignIn: () -> Unit,
     onProjectNameChanged: (String) -> Unit,
+    onLensFacingChanged: () -> Unit,
 ) {
     val availableQualities by RecordingState.availableQualities.collectAsState()
     val selectedQuality by RecordingState.selectedQuality.collectAsState()
     val availableFrameRates by RecordingState.availableFrameRates.collectAsState()
     val selectedFrameRate by RecordingState.selectedFrameRate.collectAsState()
+    val hasFrontCamera by RecordingState.hasFrontCamera.collectAsState()
+    val selectedLensFacing by RecordingState.selectedLensFacing.collectAsState()
     val chunkInterval by RecordingState.chunkIntervalSeconds.collectAsState()
     val chunkCount by RecordingState.chunkCount.collectAsState()
     val totalBytes by RecordingState.totalBytes.collectAsState()
@@ -232,113 +242,128 @@ private fun SetupContent(
 
     Scaffold { padding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
         ) {
-            Text("CloudRecorder — Phase 3", style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(12.dp))
+            // Scrollable: on a shorter screen (or with the camera/quality/frame-rate
+            // pickers all expanded) this content is taller than the screen. Without
+            // scrolling here, everything below the fold — including Start Recording
+            // itself — becomes genuinely unreachable, not just hidden a tap away.
+            Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            ) {
+                Text("CloudRecorder — Phase 3", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(12.dp))
 
-            SignInRow(signedInEmail = signedInEmail, onSignIn = onSignIn)
-            Spacer(Modifier.height(8.dp))
+                SignInRow(signedInEmail = signedInEmail, onSignIn = onSignIn)
+                Spacer(Modifier.height(8.dp))
 
-            if (!isOnline) {
-                InfoBanner(
-                    "Offline — chunks record and buffer locally as usual. They only " +
-                        "upload (and the local buffer only stays small) while you're " +
-                        "connected; uploads resume automatically once you're back online.",
+                if (!isOnline) {
+                    InfoBanner(
+                        "Offline — chunks record and buffer locally as usual. They only " +
+                            "upload (and the local buffer only stays small) while you're " +
+                            "connected; uploads resume automatically once you're back online.",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                } else if (signedInEmail == null) {
+                    InfoBanner("Not signed in — recording still works, but chunks won't upload until you sign in above.")
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                OutlinedTextField(
+                    value = projectName,
+                    onValueChange = {
+                        RecordingState.projectName.value = it
+                        onProjectNameChanged(it)
+                    },
+                    label = { Text("Project name (matches Phase 1 Drive project)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
-            } else if (signedInEmail == null) {
-                InfoBanner("Not signed in — recording still works, but chunks won't upload until you sign in above.")
-                Spacer(Modifier.height(8.dp))
-            }
-
-            OutlinedTextField(
-                value = projectName,
-                onValueChange = {
-                    RecordingState.projectName.value = it
-                    onProjectNameChanged(it)
-                },
-                label = { Text("Project name (matches Phase 1 Drive project)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = {
-                    isCreatingProject = true
-                    coroutineScope.launch {
-                        createNewProject(context, projectName) { isCreatingProject = false }
-                    }
-                },
-                enabled = !isCreatingProject && projectName.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (isCreatingProject) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.size(8.dp))
-                    Text("Creating...")
-                } else {
-                    Text("Create New Project in Drive")
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-
-            QualityPicker(
-                available = QualityUtils.sortedHighestFirst(availableQualities),
-                selected = selectedQuality,
-                onSelect = { RecordingState.selectedQuality.value = it },
-            )
-            Spacer(Modifier.height(8.dp))
-            FrameRatePicker(
-                available = availableFrameRates,
-                selected = selectedFrameRate,
-                onSelect = { RecordingState.selectedFrameRate.value = it },
-            )
-            Spacer(Modifier.height(8.dp))
-            ChunkIntervalPicker(
-                selected = chunkInterval,
-                onSelect = { RecordingState.chunkIntervalSeconds.value = it },
-            )
-            Spacer(Modifier.height(16.dp))
-
-            StatsCard(
-                isRecording = false,
-                elapsedMs = 0L,
-                chunkCount = chunkCount,
-                totalBytes = totalBytes,
-                freeBytes = freeBytes,
-            )
-
-            Spacer(Modifier.height(8.dp))
-            UploadStatsCard(uploadStats)
-
-            Spacer(Modifier.height(12.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
+                OutlinedButton(
                     onClick = {
-                        val quality = selectedQuality ?: Quality.HD
-                        context.startForegroundService(
-                            RecordingService.startIntent(context, quality, selectedFrameRate, chunkInterval, projectName),
-                        )
+                        isCreatingProject = true
+                        coroutineScope.launch {
+                            createNewProject(context, projectName) { isCreatingProject = false }
+                        }
                     },
-                    enabled = selectedQuality != null && projectName.isNotBlank(),
-                ) { Text("Start Recording") }
-
-                OutlinedButton(onClick = { showClearConfirm = true }) { Text("Clear All Chunks") }
-            }
-
-            summary?.let {
+                    enabled = !isCreatingProject && projectName.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (isCreatingProject) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        Text("Creating...")
+                    } else {
+                        Text("Create New Project in Drive")
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
-                SummaryCard(it.totalChunks, it.totalBytes, it.totalDurationMs, it.stoppedReason)
+
+                QualityPicker(
+                    available = QualityUtils.sortedHighestFirst(availableQualities),
+                    selected = selectedQuality,
+                    onSelect = { RecordingState.selectedQuality.value = it },
+                )
+                Spacer(Modifier.height(8.dp))
+                FrameRatePicker(
+                    available = availableFrameRates,
+                    selected = selectedFrameRate,
+                    onSelect = { RecordingState.selectedFrameRate.value = it },
+                )
+                Spacer(Modifier.height(8.dp))
+                CameraFacingPicker(
+                    hasFrontCamera = hasFrontCamera,
+                    selected = selectedLensFacing,
+                    onSelect = {
+                        RecordingState.selectedLensFacing.value = it
+                        onLensFacingChanged()
+                    },
+                )
+                Spacer(Modifier.height(8.dp))
+                ChunkIntervalPicker(
+                    selected = chunkInterval,
+                    onSelect = { RecordingState.chunkIntervalSeconds.value = it },
+                )
+                Spacer(Modifier.height(16.dp))
+
+                StatsCard(
+                    isRecording = false,
+                    elapsedMs = 0L,
+                    chunkCount = chunkCount,
+                    totalBytes = totalBytes,
+                    freeBytes = freeBytes,
+                )
+
+                Spacer(Modifier.height(8.dp))
+                UploadStatsCard(uploadStats)
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = {
+                            val quality = selectedQuality ?: Quality.HD
+                            context.startForegroundService(
+                                RecordingService.startIntent(
+                                    context, quality, selectedFrameRate, selectedLensFacing, chunkInterval, projectName,
+                                ),
+                            )
+                        },
+                        enabled = selectedQuality != null && projectName.isNotBlank(),
+                    ) { Text("Start Recording") }
+
+                    OutlinedButton(onClick = { showClearConfirm = true }) { Text("Clear All Chunks") }
+                }
+
+                summary?.let {
+                    Spacer(Modifier.height(12.dp))
+                    SummaryCard(it.totalChunks, it.totalBytes, it.totalDurationMs, it.stoppedReason)
+                }
             }
 
             Spacer(Modifier.height(16.dp))
@@ -346,7 +371,7 @@ private fun SetupContent(
             Spacer(Modifier.height(4.dp))
             LogList(
                 entries = logEntries.map { it.formatted() to it.level },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.height(160.dp),
             )
         }
     }
@@ -374,16 +399,23 @@ private fun SetupContent(
  * Recording itself runs entirely in the service regardless of whether this is ever
  * shown — this just gives the Preview use case a Surface to render into while the
  * Activity is visible; nothing here affects background recording reliability.
+ *
+ * [mirror] flips the on-screen preview horizontally for the front camera — the
+ * universal selfie-view convention (what you see matches what you'd see in a
+ * mirror, not what ends up in the recorded file, which is never flipped).
  */
 @Composable
-private fun CameraPreview(modifier: Modifier = Modifier) {
+private fun CameraPreview(modifier: Modifier = Modifier, mirror: Boolean = false) {
     val previewUseCase by CameraPreviewBridge.preview.collectAsState()
     val context = LocalContext.current
     val previewView = remember {
         PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.PERFORMANCE }
     }
 
-    AndroidView(modifier = modifier, factory = { previewView })
+    AndroidView(
+        modifier = if (mirror) modifier.graphicsLayer(scaleX = -1f) else modifier,
+        factory = { previewView },
+    )
 
     LaunchedEffect(previewUseCase) {
         previewUseCase?.setSurfaceProvider(previewView.surfaceProvider)
@@ -519,6 +551,27 @@ private fun FrameRatePicker(available: List<Int>, selected: Int, onSelect: (Int)
                     label = { Text("${fps}fps") },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun CameraFacingPicker(hasFrontCamera: Boolean, selected: Int, onSelect: (Int) -> Unit) {
+    Column {
+        Text("Camera", style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = selected == CameraSelector.LENS_FACING_BACK,
+                onClick = { onSelect(CameraSelector.LENS_FACING_BACK) },
+                label = { Text("Back") },
+            )
+            FilterChip(
+                selected = selected == CameraSelector.LENS_FACING_FRONT,
+                onClick = { onSelect(CameraSelector.LENS_FACING_FRONT) },
+                enabled = hasFrontCamera,
+                label = { Text(if (hasFrontCamera) "Front" else "Front (unavailable)") },
+            )
         }
     }
 }

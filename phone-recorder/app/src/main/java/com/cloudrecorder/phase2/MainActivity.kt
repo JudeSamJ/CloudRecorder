@@ -80,6 +80,7 @@ class MainActivity : ComponentActivity() {
                     onRequestPermissions = { permissionLauncher.launch(requiredPermissions()) },
                     onSignIn = { signInLauncher.launch(DriveAuthManager.signInClient(this).signInIntent) },
                     onProjectNameChanged = { ProjectPrefs.save(this, it) },
+                    onLensFacingChanged = { probeSupportedQualities() },
                 )
             }
         }
@@ -117,20 +118,27 @@ class MainActivity : ComponentActivity() {
      * 1080p/4K/60fps/etc. this specific device/camera can do). This does not bind a
      * use case or open the camera for capture — just reads capabilities off
      * CameraInfo/CameraCharacteristics.
+     *
+     * Re-run whenever the selected camera (front/back) changes, since the two
+     * cameras on a device commonly support different quality/frame-rate sets —
+     * e.g. a phone's front camera often tops out well below its back camera's 4K.
      */
     private fun probeSupportedQualities() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {
                 val provider = future.get()
-                val cameraInfo = CameraSelector.DEFAULT_BACK_CAMERA
-                    .filter(provider.availableCameraInfos)
-                    .firstOrNull() ?: return@addListener
+                RecordingState.hasFrontCamera.value =
+                    CameraSelector.DEFAULT_FRONT_CAMERA.filter(provider.availableCameraInfos).isNotEmpty()
+
+                val lensFacing = RecordingState.selectedLensFacing.value
+                val cameraInfo = findCameraInfo(lensFacing, provider.availableCameraInfos) ?: return@addListener
 
                 val supported = QualitySelector.getSupportedQualities(cameraInfo)
                 RecordingState.availableQualities.value = supported
-
-                if (RecordingState.selectedQuality.value == null) {
+                // Re-validate (not just "if unset") since switching cameras can make
+                // the previously-selected quality unsupported on the new one.
+                if (RecordingState.selectedQuality.value !in supported) {
                     // Default to the highest quality this device supports, per the
                     // usual recording preference — user can still pick a lower one.
                     RecordingState.selectedQuality.value = QualityUtils.sortedHighestFirst(supported).firstOrNull()
